@@ -258,8 +258,47 @@ class BombeSimulator:
         # ValueError. Reject > max_pairs nontrivial swaps.
         # Return partial mapping, pair list, fixed letters, and counts of
         # checked / unresolved menu edges (see instructor specification).
-        raise NotImplementedError('TODO 5: BombeSimulator.propagate')
+        test_letter = normalize(test_letter)
+        guessed_partner = normalize(guessed_partner)
+        if len(test_letter) != 1 or len(guessed_partner) != 1:
+            raise ValueError('Test letter and partner must be single letters')
+        positions = positions.upper()
+        edges = menu.edges
+        tables = _core_tables(tuple(order), positions, max(i for i, _, _ in edges))
 
+        def core(i, letter):
+            return ALPHABET[tables[i][ALPHABET.index(letter)]]
+
+        mapping: dict[str, str] = {}
+        _assign(mapping, test_letter, guessed_partner)
+        if _pair_count(mapping) > max_pairs:
+            raise ValueError('Too many plugboard pairs')
+        changed = True
+        while changed:
+            changed = False
+            for i, plain, cipher in edges:
+                # S(C_i) = R_i(S(P_i)) and, since R_i is an involution,
+                # S(P_i) = R_i(S(C_i)).
+                if plain in mapping and _assign(mapping, cipher, core(i, mapping[plain])):
+                    changed = True
+                if cipher in mapping and _assign(mapping, plain, core(i, mapping[cipher])):
+                    changed = True
+                if _pair_count(mapping) > max_pairs:
+                    raise ValueError('Too many plugboard pairs')
+        checked = sum(1 for _, p, c in edges if p in mapping or c in mapping)
+        return {
+            'order': tuple(order),
+            'positions': positions,
+            'test_letter': test_letter,
+            'guessed_partner': guessed_partner,
+            'mapping': dict(sorted(mapping.items())),
+            'pairs': tuple(sorted(a + b for a, b in mapping.items() if a < b)),
+            'fixed': tuple(sorted(a for a, b in mapping.items() if a == b)),
+            'checked_edges': checked,
+            'unresolved_edges': len(edges) - checked,
+        }
+
+    
     def run_menu(self, menu: CribMenu, order: tuple[str, str, str],
                  positions_to_try, test_letter: str | None = None,
                  partners: str = ALPHABET, max_pairs: int = 10) -> list[dict]:
@@ -271,8 +310,19 @@ class BombeSimulator:
         # TODO 6: For each candidate starting window and each hypothesized
         # partner, call propagate(). Discard contradictions and report all
         # surviving partial hypotheses. Never claim they are complete keys.
-        raise NotImplementedError('TODO 6: BombeSimulator.run_menu')
-
+        if test_letter is None:
+            test_letter = menu.suggested_test_letter()
+        stops = []
+        for positions in positions_to_try:
+            for partner in normalize(partners):
+                try:
+                    info = self.propagate(menu, order, positions, test_letter,
+                                          partner, max_pairs)
+                except ValueError:
+                    continue  # contradiction: this hypothesis is impossible
+                info['complete_key'] = False  # a stop is only a partial hypothesis
+                stops.append(info)
+        return stops
 
 class CandidateChecker:
     """Verify FULL candidate configurations using the completed Phase 1 Enigma.
@@ -288,7 +338,18 @@ class CandidateChecker:
         # TODO 7: Build a fresh completed Phase 1 machine with ALL proposed
         # plugboard pairs, decrypt the ciphertext, and check its crib slice.
         # Return a dict matching the documented instructor interface.
-        raise NotImplementedError('TODO 7: CandidateChecker.check')
+        machine = make_machine(positions=positions, pairs=tuple(pairs), order=tuple(order))
+        plaintext = machine.process_text(self._ciphertext)
+        start = self.menu.offset
+        crib_slice = plaintext[start:start + len(self.menu.crib)]
+        return {
+            'order': tuple(order),
+            'positions': positions.upper(),
+            'pairs': tuple(sorted(''.join(sorted(p.upper())) for p in pairs)),
+            'plaintext': plaintext,
+            'crib_slice': crib_slice,
+            'matches_crib': crib_slice == self.menu.crib,
+        }
 
 
 def main():
